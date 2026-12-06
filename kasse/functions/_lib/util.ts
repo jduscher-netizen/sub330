@@ -41,6 +41,19 @@ export function addMonth(m: string, n: number): string {
 
 const isPerson = (p: unknown): p is Person => p === "J" || p === "M";
 
+export type Split = "half" | "J" | "M";
+
+/**
+ * Saldo eines Monats als SQL-Ausdruck über `entries` (Cent, > 0: Milena schuldet Jan).
+ * Ausgabe von Jan: Milena schuldet ihren Anteil (halbe halbe: die Hälfte, nur für Milena: alles, nur für Jan: nichts).
+ * Ausgabe von Milena: umgekehrt. Ausgleichszahlung Jan an Milena erhöht, Milena an Jan senkt.
+ */
+export const BALANCE_SQL = `SUM(CASE
+  WHEN kind = 'expense' AND payer = 'J' THEN CASE split WHEN 'M' THEN amount_cents WHEN 'J' THEN 0 ELSE amount_cents / 2.0 END
+  WHEN kind = 'expense' AND payer = 'M' THEN -(CASE split WHEN 'J' THEN amount_cents WHEN 'M' THEN 0 ELSE amount_cents / 2.0 END)
+  WHEN kind = 'payment' AND payer = 'J' THEN amount_cents
+  ELSE -amount_cents END)`;
+
 export interface EntryInput {
   date: string;
   amount_cents: number;
@@ -48,6 +61,7 @@ export interface EntryInput {
   category: string;
   payer: Person;
   kind: Kind;
+  split: Split;
   by: Person | null;
 }
 
@@ -62,7 +76,8 @@ export function parseEntry(b: Record<string, unknown>): EntryInput | string {
   if (!isPerson(b.payer)) return "Wer hat bezahlt?";
   let category = kind === "payment" ? "ausgleich" : String(b.category ?? "sonstiges");
   if (kind === "expense" && !(CATEGORIES as readonly string[]).includes(category)) category = "sonstiges";
-  return { date: b.date, amount_cents: amount, label, category, payer: b.payer, kind, by: isPerson(b.by) ? b.by : null };
+  const split: Split = kind === "expense" && (b.split === "J" || b.split === "M") ? b.split : "half";
+  return { date: b.date, amount_cents: amount, label, category, payer: b.payer, kind, split, by: isPerson(b.by) ? b.by : null };
 }
 
 export async function isSettled(env: Env, month: string): Promise<boolean> {

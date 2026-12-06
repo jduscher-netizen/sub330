@@ -1,4 +1,4 @@
-import { fail, isMonth, json, materializeRecurring, todayBerlin, type Env } from "../../_lib/util";
+import { BALANCE_SQL, fail, isMonth, json, materializeRecurring, todayBerlin, type Env } from "../../_lib/util";
 
 // Alles für die Monatsansicht in einem Abruf: Buchungen, Abschluss, Übersicht aller Monate
 // und häufige Stichwörter für die Vorschläge.
@@ -10,7 +10,7 @@ export const onRequestGet: PagesFunction<Env, "month"> = async ({ env, params })
 
   const [entries, settlement, months, settlements, labels] = await Promise.all([
     env.DB.prepare(
-      `SELECT e.id, e.date, e.amount_cents, e.label, e.category, e.payer, e.kind, e.recurring_id, e.created_by,
+      `SELECT e.id, e.date, e.amount_cents, e.label, e.category, e.payer, e.kind, e.split, e.recurring_id, e.created_by,
               r.end_month AS recurring_end
          FROM entries e LEFT JOIN recurring r ON r.id = e.recurring_id
         WHERE e.month = ? AND e.deleted_at IS NULL
@@ -23,6 +23,7 @@ export const onRequestGet: PagesFunction<Env, "month"> = async ({ env, params })
               SUM(CASE WHEN kind = 'expense' AND payer = 'M' THEN amount_cents ELSE 0 END) AS total_m,
               SUM(CASE WHEN kind = 'payment' AND payer = 'J' THEN amount_cents ELSE 0 END) AS pay_j,
               SUM(CASE WHEN kind = 'payment' AND payer = 'M' THEN amount_cents ELSE 0 END) AS pay_m,
+              ROUND(${BALANCE_SQL}) AS bal,
               COUNT(*) AS n
          FROM entries WHERE deleted_at IS NULL GROUP BY month ORDER BY month DESC LIMIT 36`,
     ).all(),

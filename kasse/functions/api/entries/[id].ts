@@ -23,9 +23,9 @@ export const onRequestPut: PagesFunction<Env, "id"> = async ({ request, env, par
 
   const stmts = [
     env.DB.prepare(
-      `UPDATE entries SET date = ?, month = ?, amount_cents = ?, label = ?, category = ?, payer = ?, kind = ?,
+      `UPDATE entries SET date = ?, month = ?, amount_cents = ?, label = ?, category = ?, payer = ?, kind = ?, split = ?,
               updated_at = datetime('now') WHERE id = ?`,
-    ).bind(e.date, month, e.amount_cents, e.label, e.category, e.payer, e.kind, old.id),
+    ).bind(e.date, month, e.amount_cents, e.label, e.category, e.payer, e.kind, e.split, old.id),
   ];
   if (old.recurring_id && body.applyToRule === true) {
     stmts.push(

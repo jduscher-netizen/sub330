@@ -1,5 +1,5 @@
 import { settleEntry } from "../../_lib/debt";
-import { fail, isMonth, json, type Env } from "../../_lib/util";
+import { BALANCE_SQL, fail, isMonth, json, type Env } from "../../_lib/util";
 
 // Monat als ausgeglichen markieren. Der Saldo wird hier berechnet und mit abgelegt.
 // Mit toDebt: true wird der Betrag nicht überwiesen, sondern auf die Rückzahlung gebucht.
@@ -10,12 +10,11 @@ export const onRequestPut: PagesFunction<Env, "month"> = async ({ request, env, 
   const s = await env.DB.prepare(
     `SELECT COALESCE(SUM(CASE WHEN kind = 'expense' AND payer = 'J' THEN amount_cents END), 0) AS j,
             COALESCE(SUM(CASE WHEN kind = 'expense' AND payer = 'M' THEN amount_cents END), 0) AS m,
-            COALESCE(SUM(CASE WHEN kind = 'payment' AND payer = 'J' THEN amount_cents END), 0) AS pj,
-            COALESCE(SUM(CASE WHEN kind = 'payment' AND payer = 'M' THEN amount_cents END), 0) AS pm
+            COALESCE(${BALANCE_SQL}, 0) AS bal
        FROM entries WHERE month = ? AND deleted_at IS NULL`,
-  ).bind(month).first<{ j: number; m: number; pj: number; pm: number }>();
-  const { j = 0, m = 0, pj = 0, pm = 0 } = s ?? {};
-  const balance = Math.round((j - m) / 2 + pj - pm);
+  ).bind(month).first<{ j: number; m: number; bal: number }>();
+  const { j = 0, m = 0, bal = 0 } = s ?? {};
+  const balance = Math.round(bal);
   const by = body.by === "J" || body.by === "M" ? body.by : null;
   const toDebt = body.toDebt === true && balance !== 0;
 

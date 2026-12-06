@@ -195,6 +195,8 @@ button.row:active:not(:disabled) { background: var(--press); }
 .seg.big button { min-height: 40px; font-size: 15px; }
 .seg.payer button { min-height: 44px; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .seg.payer button .mono { width: 24px; height: 24px; font-size: 13px; }
+.seg.seg3 button { min-height: 44px; font-size: 15px; padding: 0 6px; }
+.split-hint { color: var(--secondary); font-size: 13px; padding: 8px 16px 0; }
 .seg.payer button.j[aria-pressed="true"] { color: var(--jan-text); }
 .seg.payer button.m[aria-pressed="true"] { color: var(--mil-text); }
 
@@ -522,6 +524,16 @@ button.row:active:not(:disabled) { background: var(--press); }
       <button type="button" class="m" id="sM" aria-pressed="false"><span class="mono m">M</span><span id="sMt">Milena</span></button>
     </div>
   </div>
+  <div id="sSplitField">
+    <div class="glabel">Aufteilung</div>
+    <div class="seg seg3" id="sSplit" role="group" aria-label="Aufteilung" style="--n:3">
+      <span class="thumb"></span>
+      <button type="button" data-split="half" aria-pressed="true">Halbe halbe</button>
+      <button type="button" data-split="M" aria-pressed="false">Nur für Milena</button>
+      <button type="button" data-split="J" aria-pressed="false">Nur für Jan</button>
+    </div>
+    <div class="split-hint" id="sSplitHint"></div>
+  </div>
   <div class="group">
     <label class="frow"><span>Datum</span><input type="date" id="sDate"></label>
     <label class="frow" id="sRecWrap"><span class="grow">Jeden Monat<small>Kommt dann von selbst, z. B. Netflix</small></span><input type="checkbox" class="switch" id="sRec"></label>
@@ -552,7 +564,7 @@ button.row:active:not(:disabled) { background: var(--press); }
     ['essen', /essen|restaurant|pizza|d(ö|oe)ner|sushi|lieferando|wolt|uber ?eats|caf(é|e)|\bbar\b|imbiss|burger|thai|inder|italiener|perser|krieg im topf|dondi|brunch|eis\b/i],
     ['haushalt', /dehner|obi|ikea|bauhaus|hornbach|toom|xxxl|depot|haushalt|garten|baumarkt|putz|reinigung|blumen/i],
     ['online', /amazon|zalando|otto|ebay|temu|online/i],
-    ['abos', /netflix|spotify|disney|prime|dazn|\bsky\b|youtube|apple|\babo\b|strom|internet|handy|rundfunk|gez|versicherung|miete/i],
+    ['abos', /fixkosten|gemeinsames konto|netflix|spotify|disney|prime|dazn|\bsky\b|youtube|apple|\babo\b|strom|internet|handy|rundfunk|gez|versicherung|miete/i],
     ['freizeit', /kino|konzert|urlaub|hotel|ausflug|museum|ticket|bahn|tank|parken|geschenk/i]
   ];
   const ICON = {
@@ -663,16 +675,26 @@ button.row:active:not(:disabled) { background: var(--press); }
     setTimeout(() => $('pw').focus(), 50);
   }
 
-  // Abrechnung: Ausgaben halbe halbe, Ausgleichszahlungen verrechnet. bal > 0: Milena schuldet Jan.
+  // Abrechnung: Ausgaben nach Aufteilung (halbe halbe, nur für Milena, nur für Jan), Ausgleichszahlungen verrechnet.
+  // bal > 0: Milena schuldet Jan. Gleiche Formel wie BALANCE_SQL auf dem Server.
   function sums(list) {
-    let J = 0, M = 0, pJ = 0, pM = 0;
+    let J = 0, M = 0, pJ = 0, pM = 0, onlyJ = 0, onlyM = 0, bal = 0;
     for (const e of list) {
-      if (e.kind === 'payment') { if (e.payer === 'J') pJ += e.amount_cents; else pM += e.amount_cents; }
-      else if (e.payer === 'J') J += e.amount_cents; else M += e.amount_cents;
+      const a = e.amount_cents;
+      if (e.kind === 'payment') {
+        if (e.payer === 'J') { pJ += a; bal += a; } else { pM += a; bal -= a; }
+        continue;
+      }
+      if (e.payer === 'J') J += a; else M += a;
+      const sp = e.split || 'half';
+      if (sp === 'M') onlyM += a; else if (sp === 'J') onlyJ += a;
+      const milShare = sp === 'M' ? a : sp === 'J' ? 0 : a / 2;
+      bal += e.payer === 'J' ? milShare : -(a - milShare);
     }
-    return { J, M, pJ, pM, total: J + M, bal: Math.round((J - M) / 2 + pJ - pM) };
+    return { J, M, pJ, pM, onlyJ, onlyM, total: J + M, bal: Math.round(bal) };
   }
-  const balOf = r => Math.round((r.total_j - r.total_m) / 2 + r.pay_j - r.pay_m);
+  const balOf = r => r.bal != null ? Math.round(r.bal) : Math.round((r.total_j - r.total_m) / 2 + r.pay_j - r.pay_m);
+  const SPLIT_SUB = { M: ' · nur für Milena', J: ' · nur für Jan' };
 
   // Satz aus Sicht der Person am Handy
   function debtLine(bal, me, done) {
@@ -726,9 +748,13 @@ button.row:active:not(:disabled) { background: var(--press); }
       const pj = r.total ? r.J / r.total * 100 : 50;
       h += '<div class="split" role="img" aria-label="Jan ' + Math.round(pj) + ' Prozent, Milena ' + (100 - Math.round(pj)) + ' Prozent der Ausgaben">'
         + (r.J ? '<i class="sj" style="width:' + pj.toFixed(2) + '%"></i>' : '') + (r.M ? '<i class="sm"></i>' : '') + '<span class="mid"></span></div>'
-        + '<div class="legend num"><div class="lj">Jan<b>' + fmt(r.J) + '</b></div><div>je Person<b>' + fmt(r.total / 2) + '</b></div><div class="lm">Milena<b>' + fmt(r.M) + '</b></div></div>';
+        + '<div class="legend num"><div class="lj">Jan<b>' + fmt(r.J) + '</b></div><div>' + (r.onlyJ || r.onlyM ? 'Gesamt<b>' + fmt(r.total) : 'je Person<b>' + fmt(r.total / 2)) + '</b></div><div class="lm">Milena<b>' + fmt(r.M) + '</b></div></div>';
       const parts = [];
-      if (r.J !== r.M) parts.push((r.J > r.M ? 'Jan' : 'Milena') + ' hat ' + fmt(Math.abs(r.J - r.M)) + ' mehr bezahlt, die Hälfte davon wird ausgeglichen');
+      if (r.onlyJ || r.onlyM) {
+        parts.push('Gemeinsam ' + fmt(r.total - r.onlyJ - r.onlyM) + ', davon trägt jeder die Hälfte');
+        if (r.onlyM) parts.push('Nur für Milena ' + fmt(r.onlyM) + ', zählt ganz für sie');
+        if (r.onlyJ) parts.push('Nur für Jan ' + fmt(r.onlyJ) + ', zählt ganz für ihn');
+      } else if (r.J !== r.M) parts.push((r.J > r.M ? 'Jan' : 'Milena') + ' hat ' + fmt(Math.abs(r.J - r.M)) + ' mehr bezahlt, die Hälfte davon wird ausgeglichen');
       if (r.pM) parts.push('Milena hat schon ' + fmt(r.pM) + ' überwiesen');
       if (r.pJ) parts.push('Jan hat schon ' + fmt(r.pJ) + ' überwiesen');
       if (parts.length) h += '<p class="note num">' + esc(parts.join('. ')) + '.</p>';
@@ -780,7 +806,7 @@ button.row:active:not(:disabled) { background: var(--press); }
           + g.items.map(e => {
             const pay = e.kind === 'payment';
             const title = pay ? NAMES[e.payer] + ' an ' + NAMES[OTHER[e.payer]] : e.label;
-            const sub = pay ? (e.label || 'Ausgleichszahlung') : (CATS[e.category] || 'Sonstiges') + (e.recurring_id ? ' · monatlich' : '');
+            const sub = pay ? (e.label || 'Ausgleichszahlung') : (CATS[e.category] || 'Sonstiges') + (SPLIT_SUB[e.split] || '') + (e.recurring_id ? ' · monatlich' : '');
             const avatar = pay ? '<span class="mono pay">' + ICON.swap + '</span>' : '<span class="mono ' + e.payer.toLowerCase() + '">' + e.payer + '</span>';
             return '<button type="button" class="row entry' + (pay ? ' pay' : '') + '" data-id="' + e.id + '"' + (settled ? ' disabled' : '') + '>' + avatar
               + '<span class="row-main"><span class="t">' + esc(title) + '</span><span class="s">' + esc(sub) + '</span></span>'
@@ -927,8 +953,8 @@ button.row:active:not(:disabled) { background: var(--press); }
 
   function openSheet(entry) {
     state.sheet = entry
-      ? { id: entry.id, kind: entry.kind, payer: entry.payer, category: entry.category === 'ausgleich' ? 'sonstiges' : entry.category, catTouched: true, recurring: entry.recurring_id, recurringEnd: entry.recurring_end, month: entry.date.slice(0, 7), confirmDel: false, confirmStop: false }
-      : { id: null, kind: 'expense', payer: state.me || 'J', category: 'sonstiges', catTouched: false, recurring: null, confirmDel: false, confirmStop: false };
+      ? { id: entry.id, kind: entry.kind, payer: entry.payer, category: entry.category === 'ausgleich' ? 'sonstiges' : entry.category, catTouched: true, split: entry.split || 'half', recurring: entry.recurring_id, recurringEnd: entry.recurring_end, month: entry.date.slice(0, 7), confirmDel: false, confirmStop: false }
+      : { id: null, kind: 'expense', payer: state.me || 'J', category: 'sonstiges', catTouched: false, split: 'half', recurring: null, confirmDel: false, confirmStop: false };
     $('sAmount').value = entry ? fmtNum(entry.amount_cents) : '';
     $('sLabel').value = entry ? entry.label : '';
     const m = state.month;
@@ -963,13 +989,22 @@ button.row:active:not(:disabled) { background: var(--press); }
     setSeg($('sPayer'), s.payer === 'M' ? 1 : 0);
     $('sJ').setAttribute('aria-pressed', s.payer === 'J'); $('sM').setAttribute('aria-pressed', s.payer === 'M');
     $('sCatField').hidden = pay;
+    // Aufteilung nur bei einzelnen Ausgaben (monatliche Wiederholungen bleiben halbe halbe)
+    const split = s.split || 'half';
+    $('sSplitField').hidden = pay || !!s.recurring;
+    setSeg($('sSplit'), ['half', 'M', 'J'].indexOf(split));
+    document.querySelectorAll('[data-split]').forEach(b => b.setAttribute('aria-pressed', b.dataset.split === split));
+    const own = split === s.payer;
+    $('sSplitHint').textContent = split === 'half' ? 'Jeder trägt die Hälfte.'
+      : own ? NAMES[s.payer] + 's eigene Ausgabe, zählt nicht für die Abrechnung.'
+      : NAMES[split] + ' übernimmt den ganzen Betrag.';
     $('sCats').innerHTML = Object.entries(CATS).map(([k, n]) => '<button type="button" class="press" data-cat="' + k + '" aria-pressed="' + (s.category === k) + '">' + esc(n) + '</button>').join('');
     // Vorschläge: häufige Stichwörter, passend zum Getippten
     const q = $('sLabel').value.trim().toLowerCase();
     const sug = pay ? [] : (state.data?.labels || []).filter(l => !q || (l.label.toLowerCase().startsWith(q) && l.label.toLowerCase() !== q)).slice(0, 10);
     $('sSuggest').innerHTML = sug.map(l => '<button type="button" class="press" data-sug="' + esc(l.label) + '">' + esc(l.label) + '</button>').join('');
     $('sSuggest').hidden = !sug.length;
-    $('sRecWrap').hidden = pay || edit;
+    $('sRecWrap').hidden = pay || edit || split !== 'half';
     $('sRuleWrap').hidden = !(edit && s.recurring);
     $('sSave').textContent = edit ? 'Änderung speichern' : pay ? 'Zahlung eintragen' : 'Ausgabe eintragen';
     $('sEditBtns').hidden = !edit;
@@ -1002,6 +1037,8 @@ button.row:active:not(:disabled) { background: var(--press); }
     renderSheet();
   });
   $('sheet').addEventListener('click', ev => {
+    const sp = ev.target.closest('[data-split]');
+    if (sp) { state.sheet.split = sp.dataset.split; renderSheet(); return; }
     const c = ev.target.closest('[data-cat]');
     if (c) { state.sheet.category = c.dataset.cat; state.sheet.catTouched = true; renderSheet(); return; }
     const sg = ev.target.closest('[data-sug]');
@@ -1024,11 +1061,12 @@ button.row:active:not(:disabled) { background: var(--press); }
     if (!amount) { setMsg('Bitte einen Betrag eingeben, zum Beispiel 13,50.'); $('sAmount').focus(); return; }
     if (!label) { setMsg('Wofür war die Ausgabe? Ein Stichwort reicht.'); $('sLabel').focus(); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { setMsg('Bitte ein Datum wählen.'); return; }
-    const body = { date, amount_cents: amount, label, category: s.category, payer: s.payer, kind: s.kind, by: state.me };
+    const split = !pay && !s.recurring ? (s.split || 'half') : 'half';
+    const body = { date, amount_cents: amount, label, category: s.category, payer: s.payer, kind: s.kind, split, by: state.me };
     saving = true; $('sSave').disabled = true; setMsg('');
     try {
       if (s.id) await api('/entries/' + s.id, { method: 'PUT', body: { ...body, applyToRule: !!s.recurring && $('sRule').checked } });
-      else await api('/entries', { method: 'POST', body: { ...body, recurring: !pay && $('sRec').checked } });
+      else await api('/entries', { method: 'POST', body: { ...body, recurring: !pay && split === 'half' && $('sRec').checked } });
       closeSheet();
       const target = date.slice(0, 7);
       toast(s.id ? 'Gespeichert' : fmt(amount) + ' eingetragen' + (target !== state.month ? ' in ' + monthName(target) : ''));
