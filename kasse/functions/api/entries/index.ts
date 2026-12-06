@@ -18,9 +18,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const row = await env.DB.prepare(
-    `INSERT INTO entries (date, month, amount_cents, label, category, payer, kind, recurring_id, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-  ).bind(e.date, month, e.amount_cents, e.label, e.category, e.payer, e.kind, recurringId, e.by).first<{ id: number }>();
+    `INSERT INTO entries (date, month, amount_cents, label, category, payer, kind, split, recurring_id, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(e.date, month, e.amount_cents, e.label, e.category, e.payer, e.kind, e.split, recurringId, e.by).first<{ id: number }>();
 
   return json({ ok: true, id: row?.id, month });
 };
